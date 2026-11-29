@@ -107,6 +107,48 @@ func Test_ExtractAndDefaultParameters(t *testing.T) {
 			},
 		},
 		{
+			msg: "disk read, write and burst limits",
+			params: map[string]string{
+				csi.StorageIDKey:         "local-lvm",
+				csi.StorageDiskIOPSKey:   "100",
+				"diskIOPSRead":           "150",
+				"diskIOPSMax":            "300",
+				"diskIOPSWriteMaxLength": "5",
+			},
+			storage: csi.StorageParameters{
+				StorageID:          "local-lvm",
+				Backup:             new(false),
+				IOThread:           true,
+				Iops:               new(100),
+				IopsRead:           new(150),
+				IopsWrite:          new(100),
+				IopsMax:            new(300),
+				IopsReadMax:        new(300),
+				IopsWriteMax:       new(300),
+				IopsWriteMaxLength: new(5),
+			},
+		},
+		{
+			msg: "non-positive disk limits are ignored",
+			params: map[string]string{
+				csi.StorageIDKey:       "local-lvm",
+				csi.StorageDiskIOPSKey: "100",
+				"diskIOPSRead":         "0",
+				"diskIOPSMax":          "-5",
+				csi.StorageDiskMBpsKey: "0",
+			},
+			storage: csi.StorageParameters{
+				StorageID: "local-lvm",
+				Backup:    new(false),
+				IOThread:  true,
+				Iops:      new(100),
+				IopsRead:  new(100),
+				IopsWrite: new(100),
+				IopsMax:   new(-5),
+				SpeedMbps: new(0),
+			},
+		},
+		{
 			msg: "ovverid disk backup",
 			params: map[string]string{
 				csi.StorageIDKey:       "local-lvm",
@@ -191,6 +233,27 @@ func Test_ToMap(t *testing.T) {
 			},
 		},
 		{
+			msg: "Params with read, write and burst limits",
+			storage: csi.StorageParameters{
+				IopsRead:           new(100),
+				IopsWrite:          new(200),
+				IopsMax:            new(300),
+				IopsReadMax:        new(300),
+				IopsWriteMax:       new(300),
+				IopsWriteMaxLength: new(5),
+			},
+			params: map[string]string{
+				"iothread":               "0",
+				"replicate":              "0",
+				"diskIOPSRead":           "100",
+				"diskIOPSWrite":          "200",
+				"diskIOPSMax":            "300",
+				"diskIOPSReadMax":        "300",
+				"diskIOPSWriteMax":       "300",
+				"diskIOPSWriteMaxLength": "5",
+			},
+		},
+		{
 			msg: "Params with replication",
 			storage: csi.StorageParameters{
 				Cache:             "directsync",
@@ -267,6 +330,23 @@ func Test_ExtractModifyVolumeParameters(t *testing.T) {
 				SpeedMbps:      new(100),
 				ReadSpeedMbps:  new(100),
 				WriteSpeedMbps: new(100),
+			},
+		},
+		{
+			msg: "Read, write and burst limits",
+			params: map[string]string{
+				"diskMBps":              "100",
+				"diskMBpsWrite":         "50",
+				"diskMBpsMax":           "200",
+				"diskMBpsReadMaxLength": "0",
+			},
+			storage: csi.ModifyVolumeParameters{
+				SpeedMbps:         new(100),
+				ReadSpeedMbps:     new(100),
+				WriteSpeedMbps:    new(50),
+				SpeedMbpsMax:      new(200),
+				ReadSpeedMbpsMax:  new(200),
+				WriteSpeedMbpsMax: new(200),
 			},
 		},
 	}

@@ -29,6 +29,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/sergelogvinov/go-proxmox-rest/fakeapi"
+	"github.com/sergelogvinov/go-proxmox-rest/nodes/qemu"
 	"github.com/sergelogvinov/proxmox-csi-plugin/pkg/csi"
 	testcluster "github.com/sergelogvinov/proxmox-csi-plugin/test/cluster"
 
@@ -209,6 +210,24 @@ func (ts *configuredTestSuite) TestCreateVolume() {
 				AccessibilityRequirements: topology,
 			},
 			expectedError: status.Error(codes.InvalidArgument, "parameters blockSize must be a number"),
+		},
+		{
+			msg: "VolumeParametersBurstLowerThanMutableBase",
+			request: &proto.CreateVolumeRequest{
+				Name: "volume-id",
+				Parameters: map[string]string{
+					"storage":     "local-lvm",
+					"diskIOPS":    "100",
+					"diskIOPSMax": "200",
+				},
+				MutableParameters: map[string]string{
+					"diskIOPS": "300",
+				},
+				VolumeCapabilities:        []*proto.VolumeCapability{volcap},
+				CapacityRange:             volsize,
+				AccessibilityRequirements: topology,
+			},
+			expectedError: status.Error(codes.InvalidArgument, "parameters diskIOPSReadMax must not be lower than diskIOPSRead"),
 		},
 		{
 			msg: "VolumeParametersInodeSize",
@@ -660,6 +679,19 @@ func (ts *configuredTestSuite) TestControllerPublishVolumeError() {
 			expectedError: status.Error(codes.Internal, "cluster not found"),
 		},
 		{
+			msg: "BurstLowerThanCurrentClassBase",
+			request: &proto.ControllerPublishVolumeRequest{
+				NodeId:           "cluster-1-node-1",
+				VolumeId:         "cluster-1/pve-1/local-lvm/vm-9999-pvc-iops",
+				VolumeCapability: volCap,
+				VolumeContext: map[string]string{
+					"diskIOPSRead":    "50",
+					"diskIOPSReadMax": "80",
+				},
+			},
+			expectedError: status.Error(codes.InvalidArgument, "parameters diskIOPSReadMax must not be lower than diskIOPSRead"),
+		},
+		{
 			msg: "VolumeNotExist",
 			request: &proto.ControllerPublishVolumeRequest{
 				NodeId:           "cluster-1-node-1",
@@ -731,7 +763,7 @@ func (ts *configuredTestSuite) TestControllerPublishVolumeAttributesClass() {
 		resp, err := ts.s.CreateVolume(ts.T().Context(), &proto.CreateVolumeRequest{
 			Name:               name,
 			Parameters:         map[string]string{csi.StorageIDKey: "local-lvm"},
-			MutableParameters:  map[string]string{csi.StorageDiskIOPSKey: "100"},
+			MutableParameters:  map[string]string{csi.StorageDiskIOPSKey: "100", "diskIOPSWriteMax": "200"},
 			VolumeCapabilities: []*proto.VolumeCapability{volCap},
 			CapacityRange:      &proto.CapacityRange{RequiredBytes: 1},
 			AccessibilityRequirements: &proto.TopologyRequirement{
@@ -756,11 +788,12 @@ func (ts *configuredTestSuite) TestControllerPublishVolumeAttributesClass() {
 	switched := create("pvc-iops-switched")
 
 	tests := []struct {
-		msg            string
-		volumeID       string
-		volumeContext  map[string]string
-		expectedBackup bool
-		expectedIOPS   *int
+		msg             string
+		volumeID        string
+		volumeContext   map[string]string
+		expectedBackup  bool
+		expectedIOPS    *int
+		expectedIOPSMax *int
 	}{
 		{
 			msg:            "VolumeAttributesClassAtCreate",
@@ -788,6 +821,14 @@ func (ts *configuredTestSuite) TestControllerPublishVolumeAttributesClass() {
 			expectedBackup: true,
 		},
 		{
+			msg:             "VolumeAttributesClassBurst",
+			volumeID:        "cluster-1/pve-1/local-lvm/vm-9999-pvc-burst",
+			volumeContext:   map[string]string{csi.StorageIDKey: "local-lvm", csi.StorageDiskIOPSKey: "50"},
+			expectedBackup:  false,
+			expectedIOPS:    new(100),
+			expectedIOPSMax: new(200),
+		},
+		{
 			msg:            "NoVolumeAttributesClass",
 			volumeID:       "cluster-1/pve-1/local-lvm/vm-9999-pvc-novac",
 			volumeContext:  map[string]string{csi.StorageIDKey: "local-lvm", "backup": "1"},
@@ -813,6 +854,7 @@ func (ts *configuredTestSuite) TestControllerPublishVolumeAttributesClass() {
 			ts.Require().Equal(testCase.expectedBackup, *drive.Backup)
 			ts.Require().Equal(testCase.expectedIOPS, drive.IOPSRD)
 			ts.Require().Equal(testCase.expectedIOPS, drive.IOPSWR)
+			ts.Require().Equal(testCase.expectedIOPSMax, drive.IOPSWRMax)
 		})
 	}
 }
@@ -1226,6 +1268,84 @@ func (ts *configuredTestSuite) TestControllerGetVolume() {
 	_, err := ts.s.ControllerGetVolume(ts.T().Context(), &proto.ControllerGetVolumeRequest{})
 	ts.Require().Error(err)
 	ts.Require().Equal(status.Error(codes.Unimplemented, ""), err)
+}
+
+func (ts *configuredTestSuite) TestControllerModifyVolumeBurst() {
+	req := &proto.ControllerModifyVolumeRequest{
+		VolumeId:          "cluster-1/pve-1/local-lvm/vm-9999-pvc-123",
+		MutableParameters: map[string]string{csi.StorageDiskIOPSKey: "100", "diskIOPSReadMax": "300"},
+	}
+	_, err := ts.s.ControllerModifyVolume(ts.T().Context(), req)
+	ts.Require().NoError(err)
+
+	req.MutableParameters = map[string]string{"diskIOPSWriteMax": "500"}
+	_, err = ts.s.ControllerModifyVolume(ts.T().Context(), req)
+	ts.Require().NoError(err)
+
+	// Only the live drive has a read base. Reattaching with this class would fail.
+	req.MutableParameters = map[string]string{"diskIOPSReadMax": "400"}
+	_, err = ts.s.ControllerModifyVolume(ts.T().Context(), req)
+	ts.Require().Equal(status.Error(codes.InvalidArgument, "parameters diskIOPSReadMax requires diskIOPSRead"), err)
+
+	drive := ts.currentConfig().SCSI[1]
+	ts.Require().Equal(new(300), drive.IOPSRDMax)
+	ts.Require().Equal(new(500), drive.IOPSWRMax)
+	ts.Require().Equal(new(100), drive.IOPSWR)
+}
+
+func (ts *configuredTestSuite) TestControllerModifyVolumeInvalidBurst() {
+	_, err := ts.s.ControllerModifyVolume(ts.T().Context(), &proto.ControllerModifyVolumeRequest{
+		VolumeId: "cluster-1/pve-1/local-lvm/vm-9999-pvc-123",
+		MutableParameters: map[string]string{
+			"diskIOPSReadMax": "200",
+		},
+	})
+	ts.Require().Equal(codes.InvalidArgument, status.Code(err))
+	ts.Require().Nil(ts.currentConfig().SCSI[1].IOPSRDMax)
+}
+
+func (ts *configuredTestSuite) TestControllerModifyVolumeBurstReplaced() {
+	req := &proto.ControllerModifyVolumeRequest{
+		VolumeId:          "cluster-1/pve-1/local-lvm/vm-9999-pvc-123",
+		MutableParameters: map[string]string{csi.StorageDiskIOPSKey: "100", "diskIOPSMax": "200", "diskMBpsWrite": "10", "diskMBpsWriteMax": "50"},
+	}
+	_, err := ts.s.ControllerModifyVolume(ts.T().Context(), req)
+	ts.Require().NoError(err)
+
+	req.MutableParameters = map[string]string{csi.StorageDiskIOPSKey: "300", "diskMBpsWrite": "5"}
+	_, err = ts.s.ControllerModifyVolume(ts.T().Context(), req)
+	ts.Require().NoError(err)
+
+	req.MutableParameters = map[string]string{"backup": "true"}
+	_, err = ts.s.ControllerModifyVolume(ts.T().Context(), req)
+	ts.Require().NoError(err)
+
+	drive := ts.currentConfig().SCSI[1]
+	ts.Require().Equal(new(300), drive.IOPSRD)
+	ts.Require().Nil(drive.IOPSRDMax)
+	ts.Require().Nil(drive.IOPSWRMax)
+	ts.Require().Equal(new(5), drive.MBPSWR)
+	ts.Require().Equal(new(20), drive.MBPSWRMax)
+	ts.Require().Equal(new(true), drive.Backup)
+	ts.Require().Equal(new(true), drive.IOThread)
+}
+
+func (ts *configuredTestSuite) TestControllerModifyVolumeBurstWithoutPersistentVolume() {
+	req := &proto.ControllerModifyVolumeRequest{
+		VolumeId:          "cluster-1//rbd/9999/vm-9999-volume-rbd.raw",
+		MutableParameters: map[string]string{csi.StorageDiskIOPSKey: "100", "diskIOPSMax": "200"},
+	}
+	_, err := ts.s.ControllerModifyVolume(ts.T().Context(), req)
+	ts.Require().NoError(err)
+
+	req.MutableParameters = map[string]string{csi.StorageDiskIOPSKey: "300"}
+	_, err = ts.s.ControllerModifyVolume(ts.T().Context(), req)
+	ts.Require().NoError(err)
+
+	cfg, err := ts.fake.Client(ts.T()).Nodes("pve-2").Qemu().Config(ts.T().Context(), 101, &qemu.ConfigOptions{Current: true})
+	ts.Require().NoError(err)
+	ts.Require().Equal(new(300), cfg.SCSI[2].IOPSRD)
+	ts.Require().Nil(cfg.SCSI[2].IOPSRDMax)
 }
 
 //nolint:dupl

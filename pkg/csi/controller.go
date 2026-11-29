@@ -151,6 +151,13 @@ func (d *ControllerService) CreateVolume(ctx context.Context, request *csi.Creat
 		return nil, status.Error(codes.InvalidArgument, err.Error())
 	}
 
+	options := params.ToCFG()
+	maps.Copy(options, paramsVAC.ToCFG())
+
+	if err = validateDiskLimits(options); err != nil {
+		return nil, status.Error(codes.InvalidArgument, err.Error())
+	}
+
 	klog.V(5).InfoS("CreateVolume: parameters", "parameters", params, "modifyParameters", paramsVAC)
 
 	if params.StorageID == "" {
@@ -601,6 +608,15 @@ func (d *ControllerService) ControllerPublishVolume(ctx context.Context, request
 		params.ReadOnly = new(true)
 	}
 
+	// The volume context is immutable and only holds the parameters known at CreateVolume,
+	// so the current VolumeAttributesClass takes precedence over it.
+	options := params.ToCFG()
+	maps.Copy(options, paramsVAC.ToCFG())
+
+	if err = validateDiskLimits(options); err != nil {
+		return nil, status.Error(codes.InvalidArgument, err.Error())
+	}
+
 	id, err := n.GetVMID()
 	if err != nil || id == 0 {
 		klog.V(5).InfoS("ControllerPublishVolume: VM ID not found in NodeID, will lookup by node name", "nodeID", n.String())
@@ -629,11 +645,6 @@ func (d *ControllerService) ControllerPublishVolume(ctx context.Context, request
 			return nil, status.Error(codes.Internal, err.Error())
 		}
 	}
-
-	// The volume context is immutable and only holds the parameters known at CreateVolume,
-	// so the current VolumeAttributesClass takes precedence over it.
-	options := params.ToCFG()
-	maps.Copy(options, paramsVAC.ToCFG())
 
 	mc := metrics.NewMetricContext("attachVolume")
 
@@ -1140,10 +1151,37 @@ func (d *ControllerService) ControllerModifyVolume(ctx context.Context, request 
 		return nil, status.Error(codes.Internal, err.Error())
 	}
 
-	klog.V(5).InfoS("ControllerModifyVolume: update volume", "cluster", vol.Cluster(), "volumeID", vol.VolumeID(), "vmID", id, "parameters", params.ToCFG())
+	options := params.ToCFG()
+
+	// The limits are applied as on the next attach, where the volume context replaces the live drive.
+	if len(diskLimitOptions(options)) > 0 {
+		pv, err := d.getPersistentVolume(ctx, vol, volumeID)
+		if err != nil {
+			klog.ErrorS(err, "ControllerModifyVolume: failed to get persistent volume", "cluster", vol.Cluster(), "volumeID", vol.VolumeID())
+
+			return nil, err
+		}
+
+		if pv != nil {
+			storage, err := ExtractParameters(pv.Spec.CSI.VolumeAttributes)
+			if err != nil {
+				return nil, status.Error(codes.InvalidArgument, err.Error())
+			}
+
+			limits := diskLimitOptions(storage.ToCFG())
+			maps.Copy(limits, options)
+			options = limits
+		}
+
+		if err = validateDiskLimits(options); err != nil {
+			return nil, status.Error(codes.InvalidArgument, err.Error())
+		}
+	}
+
+	klog.V(5).InfoS("ControllerModifyVolume: update volume", "cluster", vol.Cluster(), "volumeID", vol.VolumeID(), "vmID", id, "parameters", options)
 
 	mc := metrics.NewMetricContext("updateVolume")
-	if err = updateVolume(ctx, cl, id, vol, params.ToCFG()); mc.ObserveRequest(err) != nil {
+	if err = updateVolume(ctx, cl, id, vol, options); mc.ObserveRequest(err) != nil {
 		klog.ErrorS(err, "ControllerModifyVolume: failed to update volume", "cluster", vol.Cluster(), "volumeID", vol.VolumeID(), "vmID", id)
 
 		return nil, status.Error(codes.Internal, err.Error())
@@ -1186,25 +1224,35 @@ func (d *ControllerService) getVMIDbyNode(ctx context.Context, nodeName string) 
 	return id, "", nil
 }
 
-// getCurrentVolumeAttributesClassParameters returns the parameters of the current VolumeAttributesClass of the volume.
-// It is read from the PersistentVolume, external-provisioner and external-resizer set it there only after
-// CreateVolume or ControllerModifyVolume succeed. The class in the PersistentVolumeClaim spec may be pending or infeasible.
-func (d *ControllerService) getCurrentVolumeAttributesClassParameters(ctx context.Context, vol *volume.Volume, volumeID string) (ModifyVolumeParameters, error) {
+// getPersistentVolume returns the PersistentVolume of the volume, or nil if it does not exist.
+func (d *ControllerService) getPersistentVolume(ctx context.Context, vol *volume.Volume, volumeID string) (*corev1.PersistentVolume, error) {
 	if vol.PV() == "" {
-		return ModifyVolumeParameters{}, nil
+		return nil, nil
 	}
 
 	pv, err := d.kclient.CoreV1().PersistentVolumes().Get(ctx, vol.PV(), metav1.GetOptions{})
 	if err != nil {
 		if k8serrors.IsNotFound(err) {
-			return ModifyVolumeParameters{}, nil
+			return nil, nil
 		}
 
-		return ModifyVolumeParameters{}, status.Error(codes.Internal, err.Error())
+		return nil, status.Error(codes.Internal, err.Error())
 	}
 
-	if pv.Spec.CSI == nil || pv.Spec.CSI.VolumeHandle != volumeID || pv.Spec.VolumeAttributesClassName == nil {
-		return ModifyVolumeParameters{}, nil
+	if pv.Spec.CSI == nil || pv.Spec.CSI.VolumeHandle != volumeID {
+		return nil, nil
+	}
+
+	return pv, nil
+}
+
+// getCurrentVolumeAttributesClassParameters returns the parameters of the current VolumeAttributesClass of the volume.
+// It is read from the PersistentVolume, external-provisioner and external-resizer set it there only after
+// CreateVolume or ControllerModifyVolume succeed. The class in the PersistentVolumeClaim spec may be pending or infeasible.
+func (d *ControllerService) getCurrentVolumeAttributesClassParameters(ctx context.Context, vol *volume.Volume, volumeID string) (ModifyVolumeParameters, error) {
+	pv, err := d.getPersistentVolume(ctx, vol, volumeID)
+	if err != nil || pv == nil || pv.Spec.VolumeAttributesClassName == nil {
+		return ModifyVolumeParameters{}, err
 	}
 
 	vac, err := d.kclient.StorageV1().VolumeAttributesClasses().Get(ctx, *pv.Spec.VolumeAttributesClassName, metav1.GetOptions{})

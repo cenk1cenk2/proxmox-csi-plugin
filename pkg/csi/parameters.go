@@ -61,16 +61,29 @@ type StorageParameters struct {
 	Cache          string `json:"cache,omitempty"          cfg:"cache"`
 	Discard        string `json:"discard,omitempty"        cfg:"discard,omitempty"`
 	IOThread       bool   `json:"iothread"                 cfg:"iothread,omitempty"`
-	IopsRead       *int   `json:"-"                        cfg:"iops_rd,omitempty"`
-	IopsWrite      *int   `json:"-"                        cfg:"iops_wr,omitempty"`
-	ReadSpeedMbps  *int   `json:"-"                        cfg:"mbps_rd,omitempty"`
-	WriteSpeedMbps *int   `json:"-"                        cfg:"mbps_wr,omitempty"`
+	IopsRead       *int   `json:"diskIOPSRead"             cfg:"iops_rd,omitempty"`
+	IopsWrite      *int   `json:"diskIOPSWrite"            cfg:"iops_wr,omitempty"`
+	ReadSpeedMbps  *int   `json:"diskMBpsRead"             cfg:"mbps_rd,omitempty"`
+	WriteSpeedMbps *int   `json:"diskMBpsWrite"            cfg:"mbps_wr,omitempty"`
 	SSD            *bool  `json:"ssd,omitempty"            cfg:"ssd,omitempty"`
 	ReadOnly       *bool  `json:"-"                        cfg:"ro,omitempty"`
 	Iops           *int   `json:"diskIOPS"`
 	SpeedMbps      *int   `json:"diskMBps"`
 	BlockSize      *int   `json:"blockSize"`
 	InodeSize      *int   `json:"inodeSize"`
+
+	IopsMax                 *int `json:"diskIOPSMax"`
+	IopsMaxLength           *int `json:"diskIOPSMaxLength"`
+	IopsReadMax             *int `json:"diskIOPSReadMax"        cfg:"iops_rd_max,omitempty"`
+	IopsWriteMax            *int `json:"diskIOPSWriteMax"       cfg:"iops_wr_max,omitempty"`
+	IopsReadMaxLength       *int `json:"diskIOPSReadMaxLength"  cfg:"iops_rd_max_length,omitempty"`
+	IopsWriteMaxLength      *int `json:"diskIOPSWriteMaxLength" cfg:"iops_wr_max_length,omitempty"`
+	SpeedMbpsMax            *int `json:"diskMBpsMax"`
+	SpeedMbpsMaxLength      *int `json:"diskMBpsMaxLength"`
+	ReadSpeedMbpsMax        *int `json:"diskMBpsReadMax"        cfg:"mbps_rd_max,omitempty"`
+	WriteSpeedMbpsMax       *int `json:"diskMBpsWriteMax"       cfg:"mbps_wr_max,omitempty"`
+	ReadSpeedMbpsMaxLength  *int `json:"diskMBpsReadMaxLength"  cfg:"bps_rd_max_length,omitempty"`
+	WriteSpeedMbpsMaxLength *int `json:"diskMBpsWriteMaxLength" cfg:"bps_wr_max_length,omitempty"`
 
 	Replicate         bool   `json:"replicate,omitempty"   cfg:"replicate"`
 	ReplicateSchedule string `json:"replicateSchedule,omitempty"`
@@ -87,12 +100,25 @@ type StorageParameters struct {
 type ModifyVolumeParameters struct {
 	Backup         *bool   `json:"backup,omitempty"         cfg:"backup"`
 	Discard        *string `json:"discard,omitempty"        cfg:"discard,omitempty"`
-	IopsRead       *int    `json:"-"                        cfg:"iops_rd,omitempty"`
-	IopsWrite      *int    `json:"-"                        cfg:"iops_wr,omitempty"`
-	ReadSpeedMbps  *int    `json:"-"                        cfg:"mbps_rd,omitempty"`
-	WriteSpeedMbps *int    `json:"-"                        cfg:"mbps_wr,omitempty"`
+	IopsRead       *int    `json:"diskIOPSRead,omitempty"   cfg:"iops_rd,omitempty"`
+	IopsWrite      *int    `json:"diskIOPSWrite,omitempty"  cfg:"iops_wr,omitempty"`
+	ReadSpeedMbps  *int    `json:"diskMBpsRead,omitempty"   cfg:"mbps_rd,omitempty"`
+	WriteSpeedMbps *int    `json:"diskMBpsWrite,omitempty"  cfg:"mbps_wr,omitempty"`
 	Iops           *int    `json:"diskIOPS,omitempty"`
 	SpeedMbps      *int    `json:"diskMBps,omitempty"`
+
+	IopsMax                 *int `json:"diskIOPSMax,omitempty"`
+	IopsMaxLength           *int `json:"diskIOPSMaxLength,omitempty"`
+	IopsReadMax             *int `json:"diskIOPSReadMax,omitempty"        cfg:"iops_rd_max,omitempty"`
+	IopsWriteMax            *int `json:"diskIOPSWriteMax,omitempty"       cfg:"iops_wr_max,omitempty"`
+	IopsReadMaxLength       *int `json:"diskIOPSReadMaxLength,omitempty"  cfg:"iops_rd_max_length,omitempty"`
+	IopsWriteMaxLength      *int `json:"diskIOPSWriteMaxLength,omitempty" cfg:"iops_wr_max_length,omitempty"`
+	SpeedMbpsMax            *int `json:"diskMBpsMax,omitempty"`
+	SpeedMbpsMaxLength      *int `json:"diskMBpsMaxLength,omitempty"`
+	ReadSpeedMbpsMax        *int `json:"diskMBpsReadMax,omitempty"        cfg:"mbps_rd_max,omitempty"`
+	WriteSpeedMbpsMax       *int `json:"diskMBpsWriteMax,omitempty"       cfg:"mbps_wr_max,omitempty"`
+	ReadSpeedMbpsMaxLength  *int `json:"diskMBpsReadMaxLength,omitempty"  cfg:"bps_rd_max_length,omitempty"`
+	WriteSpeedMbpsMaxLength *int `json:"diskMBpsWriteMaxLength,omitempty" cfg:"bps_wr_max_length,omitempty"`
 
 	ReplicateSchedule string `json:"replicateSchedule,omitempty"`
 }
@@ -115,15 +141,12 @@ func ExtractParameters(parameters map[string]string) (StorageParameters, error) 
 		p.Discard = "on"
 	}
 
-	if p.Iops != nil && *p.Iops > 0 {
-		p.IopsRead = new(*p.Iops)
-		p.IopsWrite = new(*p.Iops)
-	}
-
-	if p.SpeedMbps != nil && *p.SpeedMbps > 0 {
-		p.ReadSpeedMbps = new(*p.SpeedMbps)
-		p.WriteSpeedMbps = new(*p.SpeedMbps)
-	}
+	p.IopsRead, p.IopsWrite = diskLimits(p.Iops, p.IopsRead, p.IopsWrite)
+	p.IopsReadMax, p.IopsWriteMax = diskLimits(p.IopsMax, p.IopsReadMax, p.IopsWriteMax)
+	p.IopsReadMaxLength, p.IopsWriteMaxLength = diskLimits(p.IopsMaxLength, p.IopsReadMaxLength, p.IopsWriteMaxLength)
+	p.ReadSpeedMbps, p.WriteSpeedMbps = diskLimits(p.SpeedMbps, p.ReadSpeedMbps, p.WriteSpeedMbps)
+	p.ReadSpeedMbpsMax, p.WriteSpeedMbpsMax = diskLimits(p.SpeedMbpsMax, p.ReadSpeedMbpsMax, p.WriteSpeedMbpsMax)
+	p.ReadSpeedMbpsMaxLength, p.WriteSpeedMbpsMaxLength = diskLimits(p.SpeedMbpsMaxLength, p.ReadSpeedMbpsMaxLength, p.WriteSpeedMbpsMaxLength)
 
 	return p, nil
 }
@@ -153,17 +176,32 @@ func ExtractModifyVolumeParameters(parameters map[string]string) (ModifyVolumePa
 		return p, err
 	}
 
-	if p.Iops != nil && *p.Iops > 0 {
-		p.IopsRead = new(*p.Iops)
-		p.IopsWrite = new(*p.Iops)
-	}
-
-	if p.SpeedMbps != nil && *p.SpeedMbps > 0 {
-		p.ReadSpeedMbps = new(*p.SpeedMbps)
-		p.WriteSpeedMbps = new(*p.SpeedMbps)
-	}
+	p.IopsRead, p.IopsWrite = diskLimits(p.Iops, p.IopsRead, p.IopsWrite)
+	p.IopsReadMax, p.IopsWriteMax = diskLimits(p.IopsMax, p.IopsReadMax, p.IopsWriteMax)
+	p.IopsReadMaxLength, p.IopsWriteMaxLength = diskLimits(p.IopsMaxLength, p.IopsReadMaxLength, p.IopsWriteMaxLength)
+	p.ReadSpeedMbps, p.WriteSpeedMbps = diskLimits(p.SpeedMbps, p.ReadSpeedMbps, p.WriteSpeedMbps)
+	p.ReadSpeedMbpsMax, p.WriteSpeedMbpsMax = diskLimits(p.SpeedMbpsMax, p.ReadSpeedMbpsMax, p.WriteSpeedMbpsMax)
+	p.ReadSpeedMbpsMaxLength, p.WriteSpeedMbpsMaxLength = diskLimits(p.SpeedMbpsMaxLength, p.ReadSpeedMbpsMaxLength, p.WriteSpeedMbpsMaxLength)
 
 	return p, nil
+}
+
+// diskLimits expands a r/w limit to both directions, a read or write limit takes precedence.
+// Non-positive values are ignored.
+func diskLimits(limit *int, read *int, write *int) (*int, *int) {
+	for _, direction := range []**int{&read, &write} {
+		if *direction != nil && **direction > 0 {
+			continue
+		}
+
+		*direction = nil
+
+		if limit != nil && *limit > 0 {
+			*direction = new(*limit)
+		}
+	}
+
+	return read, write
 }
 
 // MergeMap converts ModifyVolumeParameters to a map of string and merge it with the provided map.

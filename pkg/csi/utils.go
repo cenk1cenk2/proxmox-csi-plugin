@@ -365,31 +365,83 @@ func driveOptions(drive qemu.Drive, options map[string]string) qemu.Drive {
 		drive.Replicate = new(v == "1")
 	}
 
-	if v, ok := options["iops_rd"]; ok {
-		if n, err := strconv.Atoi(v); err == nil {
-			drive.IOPSRD = new(n)
-		}
-	}
-
-	if v, ok := options["iops_wr"]; ok {
-		if n, err := strconv.Atoi(v); err == nil {
-			drive.IOPSWR = new(n)
-		}
-	}
-
-	if v, ok := options["mbps_rd"]; ok {
-		if n, err := strconv.Atoi(v); err == nil {
-			drive.MBPSRD = new(n)
-		}
-	}
-
-	if v, ok := options["mbps_wr"]; ok {
-		if n, err := strconv.Atoi(v); err == nil {
-			drive.MBPSWR = new(n)
+	for key, field := range driveLimitFields(&drive) {
+		if v, ok := options[key]; ok {
+			if n, err := strconv.Atoi(v); err == nil {
+				*field = new(n)
+			}
 		}
 	}
 
 	return drive
+}
+
+// diskLimitKeys are the drive options of the disk I/O limits, per direction.
+var diskLimitKeys = []struct {
+	parameter string
+	base      string
+	burst     string
+	length    string
+}{
+	{"diskIOPSRead", "iops_rd", "iops_rd_max", "iops_rd_max_length"},
+	{"diskIOPSWrite", "iops_wr", "iops_wr_max", "iops_wr_max_length"},
+	{"diskMBpsRead", "mbps_rd", "mbps_rd_max", "bps_rd_max_length"},
+	{"diskMBpsWrite", "mbps_wr", "mbps_wr_max", "bps_wr_max_length"},
+}
+
+// driveLimitFields returns the disk I/O limit fields of drive by option name.
+func driveLimitFields(drive *qemu.Drive) map[string]**int {
+	return map[string]**int{
+		"iops_rd":            &drive.IOPSRD,
+		"iops_wr":            &drive.IOPSWR,
+		"iops_rd_max":        &drive.IOPSRDMax,
+		"iops_wr_max":        &drive.IOPSWRMax,
+		"iops_rd_max_length": &drive.IOPSRDMaxLength,
+		"iops_wr_max_length": &drive.IOPSWRMaxLength,
+		"mbps_rd":            &drive.MBPSRD,
+		"mbps_wr":            &drive.MBPSWR,
+		"mbps_rd_max":        &drive.MBPSRDMax,
+		"mbps_wr_max":        &drive.MBPSWRMax,
+		"bps_rd_max_length":  &drive.BPSRDMaxLength,
+		"bps_wr_max_length":  &drive.BPSWRMaxLength,
+	}
+}
+
+// diskLimitOptions returns the disk I/O limits in options.
+func diskLimitOptions(options map[string]string) map[string]string {
+	limits := map[string]string{}
+
+	for _, limit := range diskLimitKeys {
+		for _, key := range []string{limit.base, limit.burst, limit.length} {
+			if v, ok := options[key]; ok {
+				limits[key] = v
+			}
+		}
+	}
+
+	return limits
+}
+
+// validateDiskLimits checks the disk I/O limits in options, as built by ToCFG, against the rules
+// proxmox and qemu apply to a drive.
+func validateDiskLimits(options map[string]string) error {
+	drive := driveOptions(qemu.Drive{}, options)
+	fields := driveLimitFields(&drive)
+
+	for _, limit := range diskLimitKeys {
+		base, burst, length := *fields[limit.base], *fields[limit.burst], *fields[limit.length]
+
+		switch {
+		case burst != nil && base == nil:
+			return fmt.Errorf("parameters %sMax requires %s", limit.parameter, limit.parameter)
+		case burst != nil && *burst < *base:
+			return fmt.Errorf("parameters %sMax must not be lower than %s", limit.parameter, limit.parameter)
+		case burst == nil && length != nil:
+			return fmt.Errorf("parameters %sMaxLength requires %sMax", limit.parameter, limit.parameter)
+		}
+	}
+
+	return nil
 }
 
 func prepareReplication(ctx context.Context, cl *proxmoxrest.Client, node string, name string, vmID int) (int, error) {
@@ -767,7 +819,17 @@ func updateVolume(ctx context.Context, cl *proxmoxrest.Client, id int, vol *volu
 		return fmt.Errorf("volume is not attached to VM %d", id)
 	}
 
-	drive := driveOptions(cfg.SCSI[lun], options)
+	drive := cfg.SCSI[lun]
+	fields := driveLimitFields(&drive)
+
+	// A limit replaces the burst of its direction, the burst of a previous class may be lower than the new limit.
+	for _, limit := range diskLimitKeys {
+		if _, ok := options[limit.base]; ok {
+			*fields[limit.burst], *fields[limit.length] = nil, nil
+		}
+	}
+
+	drive = driveOptions(drive, options)
 
 	task, err := cl.Nodes(node).Qemu().AttachDrive(ctx, id, &qemu.AttachDriveOptions{
 		Drive:   deviceNamePrefix + strconv.Itoa(lun),

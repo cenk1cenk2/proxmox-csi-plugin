@@ -17,6 +17,7 @@ limitations under the License.
 package csi
 
 import (
+	"maps"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -67,6 +68,83 @@ func TestDriveOptions(t *testing.T) {
 	assert.Equal(t, new(false), drive.Backup)
 	assert.Equal(t, new(true), drive.IOThread)
 	assert.Equal(t, new(100), drive.IOPSRD)
+}
+
+func TestDiskLimits(t *testing.T) {
+	t.Parallel()
+
+	params, err := ExtractParameters(map[string]string{
+		"diskIOPSRead":     "50",
+		"diskIOPSWrite":    "150",
+		"diskIOPSMax":      "300",
+		"diskIOPSWriteMax": "400",
+		"diskMBps":         "20",
+		"diskMBpsRead":     "10",
+	})
+	require.NoError(t, err)
+
+	vac, err := ExtractModifyVolumeParameters(map[string]string{
+		"diskIOPS":               "100",
+		"diskIOPSWrite":          "200",
+		"diskIOPSMaxLength":      "5",
+		"diskIOPSWriteMaxLength": "6",
+		"diskMBpsMax":            "40",
+		"diskMBpsReadMax":        "30",
+		"diskMBpsMaxLength":      "7",
+		"diskMBpsWriteMaxLength": "8",
+	})
+	require.NoError(t, err)
+
+	options := params.ToCFG()
+	maps.Copy(options, vac.ToCFG())
+	require.NoError(t, validateDiskLimits(options))
+
+	drive := driveOptions(qemu.Drive{}, options)
+	assert.Equal(t, new(100), drive.IOPSRD)
+	assert.Equal(t, new(200), drive.IOPSWR)
+	assert.Equal(t, new(300), drive.IOPSRDMax)
+	assert.Equal(t, new(400), drive.IOPSWRMax)
+	assert.Equal(t, new(5), drive.IOPSRDMaxLength)
+	assert.Equal(t, new(6), drive.IOPSWRMaxLength)
+	assert.Equal(t, new(10), drive.MBPSRD)
+	assert.Equal(t, new(20), drive.MBPSWR)
+	assert.Equal(t, new(30), drive.MBPSRDMax)
+	assert.Equal(t, new(40), drive.MBPSWRMax)
+	assert.Equal(t, new(7), drive.BPSRDMaxLength)
+	assert.Equal(t, new(8), drive.BPSWRMaxLength)
+}
+
+func TestInvalidDiskLimits(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		msg        string
+		parameters map[string]string
+		err        string
+	}{
+		{"BurstWithoutBase", map[string]string{"diskMBpsRead": "20", "diskMBpsWriteMax": "30"}, "parameters diskMBpsWriteMax requires diskMBpsWrite"},
+		{"BurstLowerThanBase", map[string]string{"diskIOPS": "100", "diskIOPSReadMax": "50"}, "parameters diskIOPSReadMax must not be lower than diskIOPSRead"},
+		{"LengthWithoutBurst", map[string]string{"diskMBps": "20", "diskMBpsReadMax": "20", "diskMBpsWriteMaxLength": "2"}, "parameters diskMBpsWriteMaxLength requires diskMBpsWriteMax"},
+		{"LengthOfOneWithoutBurst", map[string]string{"diskMBps": "20", "diskMBpsWriteMaxLength": "1"}, "parameters diskMBpsWriteMaxLength requires diskMBpsWriteMax"},
+		{"LengthWithIgnoredBurst", map[string]string{"diskIOPS": "100", "diskIOPSMax": "0", "diskIOPSMaxLength": "5"}, "parameters diskIOPSReadMaxLength requires diskIOPSReadMax"},
+		{"BurstEqualToBase", map[string]string{"diskMBps": "20", "diskMBpsMax": "20", "diskMBpsMaxLength": "1"}, ""},
+	}
+
+	for _, testCase := range tests {
+		t.Run(testCase.msg, func(t *testing.T) {
+			t.Parallel()
+
+			params, err := ExtractParameters(testCase.parameters)
+			require.NoError(t, err)
+
+			err = validateDiskLimits(params.ToCFG())
+			if testCase.err == "" {
+				require.NoError(t, err)
+			} else {
+				require.EqualError(t, err, testCase.err)
+			}
+		})
+	}
 }
 
 func TestPrepareReplication(t *testing.T) {

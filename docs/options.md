@@ -99,6 +99,7 @@ parameters:
 
 The current `VolumeAttributesClass` of the volume is applied again each time the volume is attached.
 Set `backup` and `discard` explicitly in every class: if the volume was created with a class, values of that first class are kept for these two parameters when a later class omits them.
+A class that sets a disk limit replaces the burst of every limited direction: if it raises a limit above the burst of the storage class, it must set its own burst.
 
 ## Parameters:
 
@@ -126,6 +127,11 @@ metadata:
 
 * `diskIOPS` - maximum r/w I/O in operations per second
 * `diskMBps` - maximum r/w throughput in megabytes per second
+* `diskIOPSMax`, `diskMBpsMax` - r/w burst limit. Requires a limit in the same direction and must be at least that high.
+* `diskIOPSMaxLength`, `diskMBpsMaxLength` - r/w burst duration in seconds. Requires a burst limit.
+* `diskIOPSRead`, `diskIOPSWrite`, `diskMBpsRead`, `diskMBpsWrite` - limit for one direction, append `Max` or `MaxLength` for its burst, for example `diskMBpsWriteMax`. Within a class, a read or write value overrides the r/w value: `diskIOPS: "100"` with `diskIOPSRead: "150"` allows 150 reads and 100 writes per second.
+
+Zero and negative disk limits are ignored.
 
 * `backup` - set true if you want to backup the disk with VM. Dangerous option! Do not use it unless you fully understand how to use it in the recovery process.
 
