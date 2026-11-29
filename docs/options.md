@@ -41,6 +41,14 @@ parameters:
   ## Optional: Proxmox disk speed limit
   diskIOPS: "4000"
   diskMBps: "1000"
+  ## Optional: Proxmox disk burst limit
+  diskIOPSMax: "8000"
+  diskIOPSMaxLength: "60"
+  diskMBpsMax: "2000"
+  ## Optional: Proxmox disk limit per direction, overrides the r/w limit
+  diskIOPSRead: "4000"
+  diskIOPSWrite: "2000"
+  diskMBpsWriteMax: "1500"
 
   ## Optional: Zone replication
   replicate: "true"
@@ -83,6 +91,8 @@ parameters:
   ## Optional: Proxmox disk speed limit
   diskIOPS: "4000"
   diskMBps: "1000"
+  diskIOPSMax: "8000"
+  diskIOPSWrite: "2000"
 
   ## Optional: Backup disk with VM
   backup: "true"
@@ -123,6 +133,10 @@ metadata:
 
 * `diskIOPS` - maximum r/w I/O in operations per second
 * `diskMBps` - maximum r/w throughput in megabytes per second
+* `diskIOPSMax`, `diskMBpsMax` - maximum r/w burst in operations or megabytes per second, requires `diskIOPS`/`diskMBps`
+* `diskIOPSMaxLength`, `diskMBpsMaxLength` - maximum length of r/w bursts in seconds (Proxmox default: 1)
+* A burst requires the base limit of its direction and must not be lower than it, and a burst length above 1 requires a burst. Other values are rejected, they are checked on the StorageClass, on the StorageClass merged with the VolumeAttributesClass, and on the attached disk when a VolumeAttributesClass is applied.
+* `diskIOPSRead`, `diskIOPSWrite`, `diskMBpsRead`, `diskMBpsWrite` - limit of one direction, with the burst variants `diskIOPSReadMax`, `diskIOPSWriteMax`, `diskMBpsReadMax`, `diskMBpsWriteMax` and the length variants `diskIOPSReadMaxLength`, `diskIOPSWriteMaxLength`, `diskMBpsReadMaxLength`, `diskMBpsWriteMaxLength`. Within one StorageClass or VolumeAttributesClass, a direction key overrides the r/w key for that direction. A VolumeAttributesClass overrides the StorageClass, so its `diskIOPS` also replaces a `diskIOPSRead` of the StorageClass. A VolumeAttributesClass cannot remove a burst limit from an attached disk, it is dropped on the next attach.
 
 * `backup` - set true if you want to backup the disk with VM. Dangerous option! Do not use it unless you fully understand how to use it in the recovery process.
 

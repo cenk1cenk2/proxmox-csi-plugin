@@ -65,6 +65,9 @@ var errVirtualMachineNotFound = errors.New("virtual machine not found")
 // either absent or not visible to the credentials.
 var errStorageNotFound = errors.New("not found or not visible")
 
+// errInvalidLimit indicates that the disk limits of a drive are rejected by QEMU.
+var errInvalidLimit = errors.New("invalid disk limit")
+
 // findVMNode resolves the Proxmox node a guest currently runs on from its VMID.
 func findVMNode(ctx context.Context, cl *proxmoxrest.Client, vmid int) (string, error) {
 	resources, err := cl.Cluster().Resources().List(ctx, pxcluster.ListFilter{
@@ -332,6 +335,8 @@ func generateWWN(pv string, lun int) string {
 // driveOptions applies the property overrides in options (as built by
 // StorageParameters.ToCFG/ModifyVolumeParameters.ToCFG) onto drive, leaving every
 // other field untouched.
+//
+//nolint:gocyclo,cyclop
 func driveOptions(drive qemu.Drive, options map[string]string) qemu.Drive {
 	if v, ok := options["aio"]; ok {
 		drive.AIO = v
@@ -386,6 +391,54 @@ func driveOptions(drive qemu.Drive, options map[string]string) qemu.Drive {
 	if v, ok := options["mbps_wr"]; ok {
 		if n, err := strconv.Atoi(v); err == nil {
 			drive.MBPSWR = new(n)
+		}
+	}
+
+	if v, ok := options["iops_rd_max"]; ok {
+		if n, err := strconv.Atoi(v); err == nil {
+			drive.IOPSRDMax = new(n)
+		}
+	}
+
+	if v, ok := options["iops_wr_max"]; ok {
+		if n, err := strconv.Atoi(v); err == nil {
+			drive.IOPSWRMax = new(n)
+		}
+	}
+
+	if v, ok := options["iops_rd_max_length"]; ok {
+		if n, err := strconv.Atoi(v); err == nil {
+			drive.IOPSRDMaxLength = new(n)
+		}
+	}
+
+	if v, ok := options["iops_wr_max_length"]; ok {
+		if n, err := strconv.Atoi(v); err == nil {
+			drive.IOPSWRMaxLength = new(n)
+		}
+	}
+
+	if v, ok := options["mbps_rd_max"]; ok {
+		if n, err := strconv.Atoi(v); err == nil {
+			drive.MBPSRDMax = new(n)
+		}
+	}
+
+	if v, ok := options["mbps_wr_max"]; ok {
+		if n, err := strconv.Atoi(v); err == nil {
+			drive.MBPSWRMax = new(n)
+		}
+	}
+
+	if v, ok := options["bps_rd_max_length"]; ok {
+		if n, err := strconv.Atoi(v); err == nil {
+			drive.BPSRDMaxLength = new(n)
+		}
+	}
+
+	if v, ok := options["bps_wr_max_length"]; ok {
+		if n, err := strconv.Atoi(v); err == nil {
+			drive.BPSWRMaxLength = new(n)
 		}
 	}
 
@@ -768,6 +821,17 @@ func updateVolume(ctx context.Context, cl *proxmoxrest.Client, id int, vol *volu
 	}
 
 	drive := driveOptions(cfg.SCSI[lun], options)
+
+	for _, err := range []error{
+		checkLimit("diskIOPSRead", drive.IOPSRD, drive.IOPSRDMax, drive.IOPSRDMaxLength),
+		checkLimit("diskIOPSWrite", drive.IOPSWR, drive.IOPSWRMax, drive.IOPSWRMaxLength),
+		checkLimit("diskMBpsRead", drive.MBPSRD, drive.MBPSRDMax, drive.BPSRDMaxLength),
+		checkLimit("diskMBpsWrite", drive.MBPSWR, drive.MBPSWRMax, drive.BPSWRMaxLength),
+	} {
+		if err != nil {
+			return fmt.Errorf("%w: %v", errInvalidLimit, err)
+		}
+	}
 
 	task, err := cl.Nodes(node).Qemu().AttachDrive(ctx, id, &qemu.AttachDriveOptions{
 		Drive:   deviceNamePrefix + strconv.Itoa(lun),

@@ -211,6 +211,24 @@ func (ts *configuredTestSuite) TestCreateVolume() {
 			expectedError: status.Error(codes.InvalidArgument, "parameters blockSize must be a number"),
 		},
 		{
+			msg: "VolumeParametersBurstLowerThanMutableBase",
+			request: &proto.CreateVolumeRequest{
+				Name: "volume-id",
+				Parameters: map[string]string{
+					"storage":     "local-lvm",
+					"diskIOPS":    "100",
+					"diskIOPSMax": "200",
+				},
+				MutableParameters: map[string]string{
+					"diskIOPS": "300",
+				},
+				VolumeCapabilities:        []*proto.VolumeCapability{volcap},
+				CapacityRange:             volsize,
+				AccessibilityRequirements: topology,
+			},
+			expectedError: status.Error(codes.InvalidArgument, "parameters diskIOPSReadMax must not be lower than diskIOPSRead"),
+		},
+		{
 			msg: "VolumeParametersInodeSize",
 			request: &proto.CreateVolumeRequest{
 				Name: "volume-id",
@@ -747,11 +765,12 @@ func (ts *configuredTestSuite) TestControllerPublishVolumeAttributesClass() {
 	ts.Require().NoError(err)
 
 	tests := []struct {
-		msg            string
-		volumeID       string
-		volumeContext  map[string]string
-		expectedBackup bool
-		expectedIOPS   *int
+		msg             string
+		volumeID        string
+		volumeContext   map[string]string
+		expectedBackup  bool
+		expectedIOPS    *int
+		expectedIOPSMax *int
 	}{
 		{
 			msg:            "VolumeAttributesClassAtCreate",
@@ -765,6 +784,14 @@ func (ts *configuredTestSuite) TestControllerPublishVolumeAttributesClass() {
 			volumeID:       "cluster-1/pve-1/local-lvm/vm-9999-pvc-vac",
 			volumeContext:  map[string]string{csi.StorageIDKey: "local-lvm", "backup": "1"},
 			expectedBackup: false,
+		},
+		{
+			msg:             "VolumeAttributesClassBurst",
+			volumeID:        "cluster-1/pve-1/local-lvm/vm-9999-pvc-burst",
+			volumeContext:   map[string]string{csi.StorageIDKey: "local-lvm", csi.StorageDiskIOPSKey: "50"},
+			expectedBackup:  false,
+			expectedIOPS:    new(100),
+			expectedIOPSMax: new(200),
 		},
 		{
 			msg:            "NoVolumeAttributesClass",
@@ -792,6 +819,8 @@ func (ts *configuredTestSuite) TestControllerPublishVolumeAttributesClass() {
 			ts.Require().Equal(testCase.expectedBackup, *drive.Backup)
 			ts.Require().Equal(testCase.expectedIOPS, drive.IOPSRD)
 			ts.Require().Equal(testCase.expectedIOPS, drive.IOPSWR)
+			ts.Require().Equal(testCase.expectedIOPSMax, drive.IOPSRDMax)
+			ts.Require().Equal(testCase.expectedIOPSMax, drive.IOPSWRMax)
 		})
 	}
 }
@@ -1208,6 +1237,35 @@ func (ts *configuredTestSuite) TestControllerGetVolume() {
 }
 
 //nolint:dupl
+func (ts *configuredTestSuite) TestControllerModifyVolumeBurst() {
+	for _, iopsMax := range []int{300, 500} {
+		_, err := ts.s.ControllerModifyVolume(ts.T().Context(), &proto.ControllerModifyVolumeRequest{
+			VolumeId: "cluster-1/pve-1/local-lvm/vm-9999-pvc-123",
+			MutableParameters: map[string]string{
+				csi.StorageDiskIOPSKey: "100",
+				"diskIOPSMax":          strconv.Itoa(iopsMax),
+			},
+		})
+		ts.Require().NoError(err)
+
+		drive := ts.currentConfig().SCSI[1]
+		ts.Require().Equal(new(iopsMax), drive.IOPSRDMax)
+		ts.Require().Equal(new(iopsMax), drive.IOPSWRMax)
+		ts.Require().Equal(new(100), drive.IOPSRD)
+	}
+}
+
+func (ts *configuredTestSuite) TestControllerModifyVolumeInvalidBurst() {
+	_, err := ts.s.ControllerModifyVolume(ts.T().Context(), &proto.ControllerModifyVolumeRequest{
+		VolumeId: "cluster-1/pve-1/local-lvm/vm-9999-pvc-123",
+		MutableParameters: map[string]string{
+			"diskIOPSMax": "200",
+		},
+	})
+	ts.Require().Equal(codes.InvalidArgument, status.Code(err))
+	ts.Require().Nil(ts.currentConfig().SCSI[1].IOPSRDMax)
+}
+
 func (ts *configuredTestSuite) TestControllerModifyVolume() {
 	tests := []struct {
 		msg           string

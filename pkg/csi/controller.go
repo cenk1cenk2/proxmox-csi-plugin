@@ -151,6 +151,10 @@ func (d *ControllerService) CreateVolume(ctx context.Context, request *csi.Creat
 		return nil, status.Error(codes.InvalidArgument, err.Error())
 	}
 
+	if _, err = ExtractParameters(paramsVAC.MergeMap(params.ToMap())); err != nil {
+		return nil, status.Error(codes.InvalidArgument, err.Error())
+	}
+
 	klog.V(5).InfoS("CreateVolume: parameters", "parameters", params, "modifyParameters", paramsVAC)
 
 	if params.StorageID == "" {
@@ -1147,6 +1151,10 @@ func (d *ControllerService) ControllerModifyVolume(ctx context.Context, request 
 	mc := metrics.NewMetricContext("updateVolume")
 	if err = updateVolume(ctx, cl, id, vol, params.ToCFG()); mc.ObserveRequest(err) != nil {
 		klog.ErrorS(err, "ControllerModifyVolume: failed to update volume", "cluster", vol.Cluster(), "volumeID", vol.VolumeID(), "vmID", id)
+
+		if errors.Is(err, errInvalidLimit) {
+			return nil, status.Error(codes.InvalidArgument, err.Error())
+		}
 
 		return nil, status.Error(codes.Internal, err.Error())
 	}

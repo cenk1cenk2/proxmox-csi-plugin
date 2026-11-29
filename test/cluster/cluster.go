@@ -115,6 +115,20 @@ func SetupFakeKubernetesClient(t *testing.T) kubernetes.Interface {
 			{
 				Kind:       "PersistentVolume",
 				APIVersion: "v1",
+				Name:       "pvc-burst",
+				Spec: corev1.PersistentVolumeSpec{
+					PersistentVolumeSource: corev1.PersistentVolumeSource{
+						CSI: &corev1.CSIPersistentVolumeSource{
+							Driver:       csi.DriverName,
+							VolumeHandle: "cluster-1/pve-1/local-lvm/vm-9999-pvc-burst",
+						},
+					},
+					VolumeAttributesClassName: new("burst"),
+				},
+			},
+			{
+				Kind:       "PersistentVolume",
+				APIVersion: "v1",
 				Name:       "pvc-novac",
 				Spec: corev1.PersistentVolumeSpec{
 					PersistentVolumeSource: corev1.PersistentVolumeSource{
@@ -138,7 +152,18 @@ func SetupFakeKubernetesClient(t *testing.T) kubernetes.Interface {
 		},
 	}
 
-	return fake.NewClientset(nodes, pv, vac)
+	vacBurst := &storagev1.VolumeAttributesClass{
+		Kind:       "VolumeAttributesClass",
+		APIVersion: "storage.k8s.io/v1",
+		Name:       "burst",
+		DriverName: csi.DriverName,
+		Parameters: map[string]string{
+			"diskIOPS":    "100",
+			"diskIOPSMax": "200",
+		},
+	}
+
+	return fake.NewClientset(nodes, pv, vac, vacBurst)
 }
 
 // SetupFakeCluster starts a fake Proxmox cluster and points region "cluster-1"'s
@@ -179,6 +204,7 @@ func SetupFakeCluster(t *testing.T, pool *pxpool.ProxmoxPool) *fakeapi.Cluster {
 		fakeapi.WithVolume(storage.Volume{VolID: "local-lvm:vm-9999-pvc-unpublished", Format: "raw", Size: 1 << 30}),
 		fakeapi.WithVolume(storage.Volume{VolID: "local-lvm:vm-9999-pvc-vac", Format: "raw", Size: 1 << 30}),
 		fakeapi.WithVolume(storage.Volume{VolID: "local-lvm:vm-9999-pvc-novac", Format: "raw", Size: 1 << 30}),
+		fakeapi.WithVolume(storage.Volume{VolID: "local-lvm:vm-9999-pvc-burst", Format: "raw", Size: 1 << 30}),
 	)
 
 	// Pve-3 exercises an uppercase Proxmox node name through attach/detach: node lookups,

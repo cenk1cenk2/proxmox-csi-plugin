@@ -126,6 +126,87 @@ func Test_ExtractAndDefaultParameters(t *testing.T) {
 			},
 		},
 		{
+			msg: "disk burst limits",
+			params: map[string]string{
+				csi.StorageIDKey:       "local-lvm",
+				csi.StorageDiskIOPSKey: "100",
+				"diskIOPSMax":          "200",
+				csi.StorageDiskMBpsKey: "50",
+				"diskMBpsMax":          "80",
+				"diskMBpsMaxLength":    "10",
+			},
+			storage: csi.StorageParameters{
+				StorageID:               "local-lvm",
+				Backup:                  new(false),
+				IOThread:                true,
+				Iops:                    new(100),
+				IopsRead:                new(100),
+				IopsWrite:               new(100),
+				IopsMax:                 new(200),
+				IopsReadMax:             new(200),
+				IopsWriteMax:            new(200),
+				SpeedMbps:               new(50),
+				ReadSpeedMbps:           new(50),
+				WriteSpeedMbps:          new(50),
+				SpeedMbpsMax:            new(80),
+				SpeedMbpsMaxLength:      new(10),
+				ReadSpeedMbpsMax:        new(80),
+				WriteSpeedMbpsMax:       new(80),
+				ReadSpeedMbpsMaxLength:  new(10),
+				WriteSpeedMbpsMaxLength: new(10),
+			},
+		},
+		{
+			msg: "disk limits per direction",
+			params: map[string]string{
+				csi.StorageIDKey:         "local-lvm",
+				"diskIOPSRead":           "100",
+				"diskIOPSWrite":          "50",
+				"diskIOPSWriteMax":       "150",
+				"diskIOPSWriteMaxLength": "3",
+				"diskMBpsRead":           "40",
+				"diskMBpsReadMax":        "60",
+			},
+			storage: csi.StorageParameters{
+				StorageID:          "local-lvm",
+				Backup:             new(false),
+				IOThread:           true,
+				IopsRead:           new(100),
+				IopsWrite:          new(50),
+				IopsWriteMax:       new(150),
+				IopsWriteMaxLength: new(3),
+				ReadSpeedMbps:      new(40),
+				ReadSpeedMbpsMax:   new(60),
+			},
+		},
+		{
+			msg: "disk limits per direction override r/w limits",
+			params: map[string]string{
+				csi.StorageIDKey:       "local-lvm",
+				csi.StorageDiskIOPSKey: "100",
+				"diskIOPSRead":         "50",
+				"diskIOPSReadMax":      "300",
+				csi.StorageDiskMBpsKey: "50",
+				"diskMBpsWriteMax":     "90",
+				"diskMBpsMaxLength":    "5",
+			},
+			storage: csi.StorageParameters{
+				StorageID:               "local-lvm",
+				Backup:                  new(false),
+				IOThread:                true,
+				Iops:                    new(100),
+				IopsRead:                new(50),
+				IopsWrite:               new(100),
+				IopsReadMax:             new(300),
+				SpeedMbps:               new(50),
+				ReadSpeedMbps:           new(50),
+				WriteSpeedMbps:          new(50),
+				SpeedMbpsMaxLength:      new(5),
+				WriteSpeedMbpsMax:       new(90),
+				WriteSpeedMbpsMaxLength: new(5),
+			},
+		},
+		{
 			msg: "replication disk",
 			params: map[string]string{
 				csi.StorageIDKey: "local-lvm",
@@ -269,6 +350,22 @@ func Test_ExtractModifyVolumeParameters(t *testing.T) {
 				WriteSpeedMbps: new(100),
 			},
 		},
+		{
+			msg: "Burst limits",
+			params: map[string]string{
+				"diskIOPSMax":       "200",
+				"diskIOPSMaxLength": "5",
+				"diskIOPSWriteMax":  "400",
+			},
+			storage: csi.ModifyVolumeParameters{
+				IopsMax:            new(200),
+				IopsMaxLength:      new(5),
+				IopsReadMax:        new(200),
+				IopsWriteMax:       new(400),
+				IopsReadMaxLength:  new(5),
+				IopsWriteMaxLength: new(5),
+			},
+		},
 	}
 
 	for _, testCase := range tests {
@@ -372,6 +469,137 @@ func Test_MergeMap(t *testing.T) {
 
 			storage := testCase.storage.MergeMap(testCase.params)
 			assert.Equal(t, testCase.expected, storage)
+		})
+	}
+}
+
+func Test_VolumeAttributesClassOverridesStorageClass(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		msg      string
+		params   map[string]string
+		vac      map[string]string
+		expected csi.StorageParameters
+	}{
+		{
+			msg: "r/w limit overrides storage class per direction limit",
+			params: map[string]string{
+				csi.StorageIDKey:       "local-lvm",
+				csi.StorageDiskIOPSKey: "100",
+				"diskIOPSRead":         "50",
+				"diskIOPSMax":          "200",
+			},
+			vac: map[string]string{
+				csi.StorageDiskIOPSKey: "150",
+			},
+			expected: csi.StorageParameters{
+				StorageID:    "local-lvm",
+				Backup:       new(false),
+				IOThread:     true,
+				Iops:         new(150),
+				IopsRead:     new(150),
+				IopsWrite:    new(150),
+				IopsMax:      new(200),
+				IopsReadMax:  new(200),
+				IopsWriteMax: new(200),
+			},
+		},
+		{
+			msg: "burst limit keeps storage class limits",
+			params: map[string]string{
+				csi.StorageIDKey:       "local-lvm",
+				csi.StorageDiskIOPSKey: "100",
+			},
+			vac: map[string]string{
+				"diskIOPSReadMax":       "300",
+				"diskIOPSReadMaxLength": "2",
+			},
+			expected: csi.StorageParameters{
+				StorageID:         "local-lvm",
+				Backup:            new(false),
+				IOThread:          true,
+				Iops:              new(100),
+				IopsRead:          new(100),
+				IopsWrite:         new(100),
+				IopsReadMax:       new(300),
+				IopsReadMaxLength: new(2),
+			},
+		},
+	}
+
+	for _, testCase := range tests {
+		t.Run(fmt.Sprint(testCase.msg), func(t *testing.T) {
+			t.Parallel()
+
+			storage, err := csi.ExtractParameters(testCase.params)
+			assert.Nil(t, err)
+
+			vac, err := csi.ExtractModifyVolumeParameters(testCase.vac)
+			assert.Nil(t, err)
+
+			storage, err = csi.ExtractParameters(vac.MergeMap(storage.ToMap()))
+			assert.Nil(t, err)
+			assert.Equal(t, testCase.expected, storage)
+		})
+	}
+}
+
+func Test_ExtractParametersInvalidLimits(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		msg           string
+		params        map[string]string
+		expectedError string
+	}{
+		{
+			msg: "burst without base",
+			params: map[string]string{
+				"diskIOPSMax": "200",
+			},
+			expectedError: "parameters diskIOPSReadMax requires diskIOPSRead",
+		},
+		{
+			msg: "burst of one direction without base",
+			params: map[string]string{
+				"diskMBpsRead":     "50",
+				"diskMBpsWriteMax": "80",
+			},
+			expectedError: "parameters diskMBpsWriteMax requires diskMBpsWrite",
+		},
+		{
+			msg: "burst lower than base",
+			params: map[string]string{
+				csi.StorageDiskIOPSKey: "100",
+				"diskIOPSWriteMax":     "50",
+			},
+			expectedError: "parameters diskIOPSWriteMax must not be lower than diskIOPSWrite",
+		},
+		{
+			msg: "burst length without burst",
+			params: map[string]string{
+				csi.StorageDiskMBpsKey:  "50",
+				"diskMBpsReadMaxLength": "5",
+			},
+			expectedError: "parameters diskMBpsReadMaxLength requires diskMBpsReadMax",
+		},
+		{
+			msg: "r/w burst length without burst",
+			params: map[string]string{
+				csi.StorageDiskIOPSKey: "100",
+				"diskIOPSMaxLength":    "5",
+			},
+			expectedError: "parameters diskIOPSMaxLength requires a burst limit",
+		},
+	}
+
+	for _, testCase := range tests {
+		t.Run(fmt.Sprint(testCase.msg), func(t *testing.T) {
+			t.Parallel()
+
+			_, err := csi.ExtractParameters(testCase.params)
+			assert.EqualError(t, err, testCase.expectedError)
 		})
 	}
 }

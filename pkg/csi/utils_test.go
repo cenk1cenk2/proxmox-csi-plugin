@@ -60,6 +60,18 @@ func TestDriveOptions(t *testing.T) {
 		"backup":   "0",
 		"iothread": "1",
 		"iops_rd":  "100",
+
+		"iops_wr":            "200",
+		"iops_rd_max":        "300",
+		"iops_wr_max":        "400",
+		"iops_rd_max_length": "5",
+		"iops_wr_max_length": "6",
+		"mbps_rd":            "10",
+		"mbps_wr":            "20",
+		"mbps_rd_max":        "30",
+		"mbps_wr_max":        "40",
+		"bps_rd_max_length":  "7",
+		"bps_wr_max_length":  "8",
 	})
 
 	assert.Equal(t, "8G", drive.Size)
@@ -67,6 +79,17 @@ func TestDriveOptions(t *testing.T) {
 	assert.Equal(t, new(false), drive.Backup)
 	assert.Equal(t, new(true), drive.IOThread)
 	assert.Equal(t, new(100), drive.IOPSRD)
+	assert.Equal(t, new(200), drive.IOPSWR)
+	assert.Equal(t, new(300), drive.IOPSRDMax)
+	assert.Equal(t, new(400), drive.IOPSWRMax)
+	assert.Equal(t, new(5), drive.IOPSRDMaxLength)
+	assert.Equal(t, new(6), drive.IOPSWRMaxLength)
+	assert.Equal(t, new(10), drive.MBPSRD)
+	assert.Equal(t, new(20), drive.MBPSWR)
+	assert.Equal(t, new(30), drive.MBPSRDMax)
+	assert.Equal(t, new(40), drive.MBPSWRMax)
+	assert.Equal(t, new(7), drive.BPSRDMaxLength)
+	assert.Equal(t, new(8), drive.BPSWRMaxLength)
 }
 
 func TestPrepareReplication(t *testing.T) {
